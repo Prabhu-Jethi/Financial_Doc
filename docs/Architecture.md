@@ -2,9 +2,9 @@
 
 **Financial Report Analysis Assistant & Document Intelligence Platform** · v1.10 · 25 November 2026
 
-> 🟩 **Production hybrid cloud architecture operational.** Next.js 14 modular frontend workspace deployed on Vercel (`https://docintel-sage.vercel.app`), Dockerized FastAPI microservice (`python:3.12-slim`, ~60MB RAM, zero PyTorch) hosted on AWS EC2 with automated GitHub Actions CD (`.github/workflows/cd.yml`), Supabase PostgreSQL with 1536-dim OpenAI `text-embedding-3-small` `pgvector` HNSW indexing (`idx_chunks_embedding_hnsw`) + lexical RRF ($k=60$, $top\_k=10$), Guest Explorer Mode + authenticated multi-tenant isolation (`user_id = auth.uid()`), calibrated physical-to-printed PDF page alignment (`DEC-070`), and a 60-case deterministic unit test suite verified offline in CI.
+> 🟩 **Production hybrid cloud architecture operational.** Next.js 14 modular frontend workspace deployed on Vercel (`https://docintel-sage.vercel.app`), Dockerized FastAPI microservice (`python:3.12-slim`, ~60MB RAM, zero PyTorch, non-root `appuser`) hosted on AWS EC2 with automated GitHub Actions CD (`.github/workflows/cd.yml`), Supabase PostgreSQL with 1536-dim OpenAI `text-embedding-3-small` `pgvector` HNSW indexing (`idx_chunks_embedding_hnsw`) + lexical RRF ($k=60$, $top\_k=10$), Guest Explorer Mode + authenticated multi-tenant isolation (`user_id = auth.uid()`), sliding-window rate limiting (`rate_limit.py`), CSP/security headers, calibrated physical-to-printed PDF page alignment (`DEC-070`), and a 76-case deterministic unit test suite verified offline in CI.
 
-[Requirements](Trd.md) · [Architecture](Architecture.md) · [Rules](rules.md) · [Phases](phases.md) · [Memory](memory.md)
+[Use Cases](../Use_case.md) · [Benchmarks](../Benchmarks.md) · [API Reference](../API_Reference.md) · [Setup & Testing](../Setup_and_Testing.md) · [Requirements](Trd.md) · [Architecture](Architecture.md) · [Rules](rules.md) · [Phases](phases.md) · [Memory](memory.md)
 
 ---
 
@@ -59,7 +59,7 @@ flowchart TD
     UPLOAD["Incoming PDF File (Authenticated Upload)"] --> FACTORY{"ParserFactory.get_parser()"}
     
     subgraph SEC_PARSER["SEC 10-K Financial Parser"]
-        FACTORY -->|"doc_type: sec_10k"| P_SEC["SEC10KParser"]
+        FACTORY -->|"doc_type: sec_10k"| P_SEC["Sec10kParser"]
         P_SEC --> EX_SEC["Extract Narrative + Statement Tables"]
         EX_SEC --> PARENT["Parent Statement Matrices & Footnotes"]
         EX_SEC --> ACC["Accounting Formats: (1,234) -> -1234, Scale Multiplier"]
@@ -138,7 +138,7 @@ flowchart TD
 ```plaintext
 Financial_Doc/
 ├── .github/workflows/
-│   ├── ci.yml                              # Offline backend unit tests (60 cases), Next.js build, Docker validation
+│   ├── ci.yml                              # Offline backend unit tests (76 cases), Next.js build, Docker validation
 │   └── cd.yml                              # Automated SSH Docker deployment to AWS EC2 (main & test branches)
 ├── docker-compose.yml                      # Unified local multi-container orchestration & bridge networking
 ├── .env.example                            # Full-stack environment template
@@ -156,8 +156,9 @@ Financial_Doc/
 │   │   │   ├── document.py                 # Guest-aware catalog, async PDF upload, status polling, signed URLs
 │   │   │   ├── health.py                   # Liveness & PostgreSQL readiness endpoints
 │   │   │   └── query.py                    # Audited RAG query execution + fast-path guardrail
-│   │   ├── core/                           # System settings & JWT validation
+│   │   ├── core/                           # System settings, JWT validation & rate limiting
 │   │   │   ├── config.py                   # Pydantic BaseSettings
+│   │   │   ├── rate_limit.py               # Sliding-window per-user/IP rate limiter
 │   │   │   └── security.py                 # Supabase JWT verification (get_current_user, get_optional_user)
 │   │   ├── parsers/                        # Pluggable parser subsystem
 │   │   │   ├── base.py                     # BaseParser interface
@@ -174,7 +175,7 @@ Financial_Doc/
 │   │       ├── database.py                 # pgvector client
 │   │       ├── storage.py                  # Supabase Storage client
 │   │       └── models.py                   # OpenAI text-embedding-3-small & ChatOpenAI adapter
-│   └── tests/unit/                         # 60 deterministic offline unit tests
+│   └── tests/unit/                         # 76 deterministic offline unit tests
 │
 ├── frontend/
 │   ├── Dockerfile                          # Multi-stage production build (Node 20 Alpine)
@@ -213,7 +214,7 @@ Financial_Doc/
 | **Frontend & BFF** | Next.js 14 (App Router, React 18 SSR) on **Vercel** | Client workspace UI, SSR session cookies, zero-flash theme restoration, server proxy to EC2 |
 | **Styling** | Vanilla CSS with Custom Properties | Strict WCAG AA/AAA compliance, 5-tier responsive layouts, zero bundle bloat |
 | **Backend API** | Python 3.12, FastAPI, Pydantic v2 in **Docker on AWS EC2** | High-performance async microservice (~60MB RAM), typed contracts, always-on compute |
-| **CI/CD** | GitHub Actions (`ci.yml` + `cd.yml`) | 60-test offline CI gate + automated SSH Docker rebuild/restart on AWS EC2 |
+| **CI/CD** | GitHub Actions (`ci.yml` + `cd.yml`) | 76-test offline CI gate + automated SSH Docker rebuild/restart on AWS EC2 |
 | **Database & Vectors** | Supabase PostgreSQL + `pgvector` HNSW | Relational tables, full-text lexical search, 1536-dim cosine similarity index |
 | **Authentication** | Supabase Auth (Google OAuth 2.0 PKCE + Email/Pass) | Guest exploration mode for SEC 10-Ks + isolated multi-tenant uploads (`user_id = auth.uid()`) |
 | **PDF Extraction** | `pdfplumber` | Coordinate text extraction, 2-column flow reconstruction, table matrices |
