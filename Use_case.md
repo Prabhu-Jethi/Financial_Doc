@@ -1,3 +1,7 @@
+
+
+
+
 # 🎬 DocIntel Use Cases & Product Walkthrough
 
 Explore how **DocIntel** works end-to-end — from zero-friction SEC Form 10-K Q&A and calibrated PDF provenance inspection to private document uploads and cross-company financial benchmarking.
@@ -6,10 +10,15 @@ Explore how **DocIntel** works end-to-end — from zero-friction SEC Form 10-K Q
 
 ## ▶ Live Product Walkthrough Video (1:23)
 
+
+
+https://github.com/user-attachments/assets/156a6b1f-58a1-4802-b179-319194554dbe
+
+
 <video src="docs/media/docintel-walkthrough.mp4" controls width="100%"></video>
 
 > **Direct file link:** [▶ Watch / Download Walkthrough Video (`docintel-walkthrough.mp4`, 1:23)](docs/media/docintel-walkthrough.mp4)  
-> *Note for GitHub README inline playback: drag-and-drop `docs/media/docintel-walkthrough.mp4` into GitHub's web editor to replace the relative path with a `https://github.com/user-attachments/assets/...` URL if you want GitHub's inline HTML5 player directly inside Markdown.*
+
 
 ### Timestamped Walkthrough Chapters
 
