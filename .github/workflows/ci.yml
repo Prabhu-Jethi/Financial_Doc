@@ -33,7 +33,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt pytest pytest-asyncio
 
-      - name: Run Deterministic Unit Tests (76 Cases)
+      - name: Run deterministic unit tests
         env:
           DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/postgres"
           SUPABASE_URL: "https://mock-supabase.supabase.co"
@@ -68,6 +68,9 @@ jobs:
       - name: Install Frontend Dependencies
         run: npm ci
 
+      - name: Test direct upload and backend transport
+        run: node --test tests/*.test.mjs
+
       - name: Verify Clean Next.js Production Build
         env:
           NEXT_PUBLIC_SUPABASE_URL: "https://mock-supabase.supabase.co"
@@ -93,6 +96,16 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config
+          bash -n deploy/deploy.sh
+          bash -n deploy/enable-https.sh
+          bash deploy/test-deploy.sh
+          docker run --rm --network none -e API_DOMAIN=api.example.org -v "$PWD/deploy:/source:ro" \
+            --entrypoint sh caddy:2-alpine -ec 'cp /source/Caddyfile /etc/caddy/Caddyfile
+            echo "reverse_proxy 127.0.0.1:18001" > /etc/caddy/upstream.caddy
+            caddy validate --config /etc/caddy/Caddyfile
+            export API_DOMAIN=203.0.113.42
+            cp /source/Caddyfile.ip /etc/caddy/Caddyfile
+            caddy validate --config /etc/caddy/Caddyfile'
 
       - name: Build Backend Docker Image
         uses: docker/build-push-action@v6
@@ -116,3 +129,12 @@ jobs:
             NEXT_PUBLIC_SUPABASE_ANON_KEY=mock-anon-key
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  production:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: docker-build
+    uses: ./.github/workflows/cd.yml
+    secrets:
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}

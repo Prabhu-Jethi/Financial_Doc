@@ -2,8 +2,17 @@
 # Environment & Secrets (NEVER COMMIT)
 # ====================================================================
 .env
-.env*.local
+.env.*
+!.env.example
 *.env
+.aws/
+.vercel/
+*.pem
+*.key
+*.p12
+*.pfx
+# Local account figures and deployment notes
+/Financial_Doc_Deployment_Recommendation.md
 
 # ====================================================================
 # Python Virtual Environments & Cache
