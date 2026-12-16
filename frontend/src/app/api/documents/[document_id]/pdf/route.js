@@ -108,17 +108,15 @@ export async function GET(request, context) {
 
     const pdfMeta = pdfRes?.data;
     if (pdfMeta && pdfMeta.signed_url) {
-      const remoteRes = await fetch(pdfMeta.signed_url);
-      if (remoteRes.ok) {
-        const fileBuffer = Buffer.from(await remoteRes.arrayBuffer());
+      const remoteRes = await fetch(pdfMeta.signed_url, { cache: "no-store", redirect: "error" });
+      if (remoteRes.ok && remoteRes.body) {
         const resolvedName = sanitizeFilename(pdfMeta.file_name || fileName || "document.pdf");
-        return new NextResponse(fileBuffer, {
+        // Stream without buffering large private PDFs inside the Vercel function.
+        return new NextResponse(remoteRes.body, {
           status: 200,
           headers: {
             "Content-Type": "application/pdf",
             "Content-Disposition": `inline; filename="${resolvedName}"`,
-            "Content-Length": fileBuffer.length.toString(),
-            "Accept-Ranges": "bytes",
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
           },

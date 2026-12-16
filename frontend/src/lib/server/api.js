@@ -1,8 +1,8 @@
 import { resolveAuditedQuery, CORPUS_DOCUMENTS } from "./mockEngine.js";
 import { createClient } from "../supabase/server.js";
+import { backendFetch } from "./backend.mjs";
 
-const FASTAPI_BASE_URL = process.env.FASTAPI_BASE_URL || "http://localhost:8000";
-const QUERY_TIMEOUT_MS = 50000; // Quick 15s deadline before graceful fallback
+const QUERY_TIMEOUT_MS = 50000;
 
 async function getAccessToken() {
   try {
@@ -38,7 +38,7 @@ export async function forwardQueryToFastAPI(payload, requestId) {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/query`, {
+    const res = await backendFetch(`/api/v1/query`, {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -110,8 +110,8 @@ export async function checkFastAPIHealth() {
     const timeoutId = setTimeout(() => controller.abort(), 10000);
 
     const [liveRes, readyRes] = await Promise.all([
-      fetch(`${FASTAPI_BASE_URL}/health/live`, { cache: "no-store", signal: controller.signal }),
-      fetch(`${FASTAPI_BASE_URL}/health/ready`, { cache: "no-store", signal: controller.signal }),
+      backendFetch(`/health/live`, { cache: "no-store", signal: controller.signal }),
+      backendFetch(`/health/ready`, { cache: "no-store", signal: controller.signal }),
     ]);
 
     clearTimeout(timeoutId);
@@ -152,7 +152,7 @@ export async function fetchDocumentMetadata() {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/documents`, {
+    const res = await backendFetch(`/api/v1/documents`, {
       cache: "no-store",
       headers,
       signal: controller.signal,
@@ -210,7 +210,7 @@ export async function fetchDocumentMetadata() {
  * Uploads a document to FastAPI pipeline for ingestion.
  * Forwards caller's verified Supabase JWT Bearer token.
  */
-export async function uploadDocumentToFastAPI(formData) {
+export async function uploadDocumentToFastAPI(payload, action = "") {
   const token = await getAccessToken();
 
   const headers = {
@@ -221,17 +221,20 @@ export async function uploadDocumentToFastAPI(formData) {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/documents/upload`, {
+  if (!["", "sign", "complete"].includes(action)) throw new Error("Invalid upload action.");
+  if (action) headers["Content-Type"] = "application/json";
+
+  const res = await backendFetch("/api/v1/documents/upload" + (action ? "/" + action : ""), {
     method: "POST",
     headers,
-    body: formData,
+    body: action ? JSON.stringify(payload) : payload,
     cache: "no-store",
   });
 
   if (!res.ok) {
     const errData = await res.json().catch(() => ({ detail: res.statusText }));
     const errorMsg = errData.detail || errData.message || `Upload failed with HTTP ${res.status}`;
-    const error = new Error(errorMsg);
+    const error = new Error(typeof errorMsg === "string" ? errorMsg : "Invalid upload metadata.");
     error.status = res.status;
     throw error;
   }
@@ -239,9 +242,6 @@ export async function uploadDocumentToFastAPI(formData) {
   return await res.json();
 }
 
-/**
- * Requests temporary pre-signed PDF URL for a document from FastAPI.
- */
 /**
  * Polls FastAPI for the live status/progress of an asynchronous document ingestion job.
  */
@@ -256,8 +256,8 @@ export async function fetchDocumentStatusFromFastAPI(documentId) {
     headers['Authorization'] = 'Bearer ' + token;
   }
 
-  const res = await fetch(
-    FASTAPI_BASE_URL + '/api/v1/documents/' + encodeURIComponent(documentId) + '/status',
+  const res = await backendFetch(
+    '/api/v1/documents/' + encodeURIComponent(documentId) + '/status',
     {
       headers,
       cache: 'no-store',
@@ -286,7 +286,7 @@ export async function fetchDocumentPdfUrl(documentId) {
   }
 
   try {
-    const res = await fetch(`${FASTAPI_BASE_URL}/api/v1/documents/${encodeURIComponent(documentId)}/pdf_url`, {
+    const res = await backendFetch(`/api/v1/documents/${encodeURIComponent(documentId)}/pdf_url`, {
       headers,
       cache: "no-store",
     });
