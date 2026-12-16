@@ -9,12 +9,14 @@ work=$(mktemp -d)
 trap 'rm -f "$work"/.docintel-proxy/* "$work"/Financial_Doc/backend/.env "$work/events"; rmdir "$work/.docintel-proxy" "$work/Financial_Doc/backend" "$work/Financial_Doc" "$work"' EXIT
 export HOME=$work
 mkdir -p "$HOME/.docintel-proxy" "$HOME/Financial_Doc/backend"
-touch "$HOME/Financial_Doc/backend/.env"
 export events="$work/events"
 docker() {
   echo "$*" >> "$events"
   case "$*" in
-    "exec docintel-proxy printenv API_DOMAIN") echo "$test_host" ;;
+    "exec docintel-proxy printenv API_DOMAIN")
+      [[ $scenario != proxy-down ]] || return 1
+      echo "$test_host"
+      ;;
     "build "*) [[ $scenario != build ]] ;;
     "inspect "*) echo docintel-backend:old ;;
   esac
@@ -31,6 +33,32 @@ sleep() { :; }
 flock() { :; }
 export -f docker curl sleep flock
 export scenario test_host
+expect_preflight_failure() {
+  local output
+  : > "$events"
+  if output=$(bash deploy/deploy.sh 0123456789abcdef0123456789abcdef01234567 2>&1); then
+    echo "Expected a preflight failure for $scenario" >&2
+    exit 1
+  fi
+  if [[ $output != *"$1"* ]]; then
+    echo "Unexpected message for $scenario: $output" >&2
+    exit 1
+  fi
+  if grep -Eq '^(build |run |stop |rm |exec docintel-proxy caddy reload)' "$events"; then
+    echo "Preflight changed the running deployment" >&2
+    exit 1
+  fi
+  echo "Passed $scenario"
+}
+scenario=missing-env
+expect_preflight_failure 'backend/.env'
+touch "$HOME/Financial_Doc/backend/.env"
+scenario=missing-proxy-config
+expect_preflight_failure 'deploy/enable-https.sh'
+echo "reverse_proxy 127.0.0.1:8000" > "$HOME/.docintel-proxy/upstream.caddy"
+echo "previous configuration" > "$HOME/.docintel-proxy/Caddyfile"
+scenario=proxy-down
+expect_preflight_failure 'Cannot read API_DOMAIN'
 for scenario in build candidate tls success elastic-ip; do
   test_host=api.example.org
   if [[ $scenario == elastic-ip ]]; then test_host=203.0.113.42; fi

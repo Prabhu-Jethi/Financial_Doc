@@ -83,13 +83,13 @@ flowchart LR
 ## 📑 Curated SEC 10-K Corpus & Custom Uploads
 
 * **Curated SEC 10-K Corpus**: 11 annual filings cataloged in [`data/source_manifest.jsonl`](data/source_manifest.jsonl) covering **Apple (`AAPL`, FY22–24)**, **Microsoft (`MSFT`, FY22–24)**, **Amazon (`AMZN`, FY23–25)**, and **Meta (`META`, FY23–24)** (`6,174` chunks and `544` tables in the hosted Supabase index per [`docs/memory.md`](docs/memory.md); raw PDFs in `data/originals/` are `.gitignore`d).
-* **Custom PDF uploads in this release** use a signed token to send PDFs up to **30 MiB** directly to private Supabase Storage. FastAPI verifies the bytes and ownership, deduplicates by SHA-256 per user and starts asynchronous ingestion (`HTTP 202`). The hosted demo still uses the earlier upload flow until this release is promoted.
+* **Custom PDF uploads** use a signed token to send PDFs up to **30 MiB** directly to private Supabase Storage. FastAPI verifies the bytes and ownership, deduplicates by SHA-256 per user and starts asynchronous ingestion (`HTTP 202`).
 
 ---
 
 ## ☁️ Production Cloud Architecture
 
-The live demo runs Next.js on Vercel and FastAPI in Docker on EC2. Supabase provides PostgreSQL, pgvector, authentication and private PDF storage. AWS budget and anomaly alerts are active. The diagram shows the **planned release** with Caddy, direct uploads and deployment after CI. See the [deployment guide](deploy/README.md) for the rollout and rollback checks.
+The live demo runs Next.js on Vercel and FastAPI in Docker on EC2. Vercel connects over HTTPS to Caddy on an Elastic IP. Caddy forwards requests to the active FastAPI container on loopback. Supabase provides PostgreSQL, pgvector, authentication and private PDF storage. AWS budget and anomaly alerts are active. See the [deployment guide](deploy/README.md) for release and rollback checks.
 
 ```mermaid
 flowchart LR
