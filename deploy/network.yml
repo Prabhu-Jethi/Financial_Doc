@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Ingress for an existing DocIntel EC2 instance. Creates a group without replacing active host access.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  AdminIPv4:
+    Type: String
+    Description: Trusted operator address, including /32
+    AllowedPattern: '([0-9]{1,3}\.){3}[0-9]{1,3}/32'
+  RunnerIPv4:
+    Type: String
+    Description: Dedicated CI runner address, including /32. Omit if the same as the operator.
+    Default: ''
+    AllowedPattern: '^(([0-9]{1,3}\.){3}[0-9]{1,3}/32)?$'
+Conditions:
+  SeparateRunner: !And
+    - !Not [!Equals [!Ref RunnerIPv4, '']]
+    - !Not [!Equals [!Ref RunnerIPv4, !Ref AdminIPv4]]
+Resources:
+  ApiIngress:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: DocIntel Caddy web access and restricted SSH
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: ACME validation and redirects}
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref AdminIPv4, Description: Operator SSH}
+  RunnerIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: SeparateRunner
+    Properties:
+      GroupId: !GetAtt ApiIngress.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref RunnerIPv4
+      Description: Deployment runner SSH
+Outputs:
+  GroupId:
+    Value: !GetAtt ApiIngress.GroupId

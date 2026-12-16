@@ -1,4 +1,7 @@
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+import httpx
 from pathlib import Path
 from typing import Optional
 from supabase import create_client, Client
@@ -33,6 +36,23 @@ class SupabaseStorageService:
         except Exception as e:
             print(f"[Storage] Note: Could not auto-create bucket: {e}")
     
+    def create_upload_token(self, path: str) -> str:
+        # Signed uploads are create-only. The caller generates a fresh path each time.
+        return self.client.storage.from_(self.bucket_name).create_signed_upload_url(path)["token"]
+
+    @contextmanager
+    def read_upload(self, path: str) -> Iterator[Iterator[bytes]]:
+        # Do not buffer an untrusted object or forward a service key to a signed URL.
+        url = self.get_signed_url(path, expires_in_seconds=120)
+        with httpx.stream("GET", url, timeout=30, follow_redirects=False) as response:
+            response.raise_for_status()
+            yield response.iter_bytes(chunk_size=1024 * 1024)
+
+    def remove_staged(self, paths: list[str]) -> None:
+        if not paths or not all(p.startswith("incoming/") and ".." not in p for p in paths):
+            raise ValueError("Only temporary uploads may be removed.")
+        self.client.storage.from_(self.bucket_name).remove(paths)
+
     def upload_document(self, local_file_path: Path | str, remote_filename: Optional[str] = None):
         '''Uploads a local PDF to the Supabase storage bucket.
         Returns the remote storage path'''
@@ -42,12 +62,11 @@ class SupabaseStorageService:
         target_name = remote_filename or local_path.name
 
         with open(local_path, "rb") as f:
-            file_bytes = f.read()
-        self.client.storage.from_(self.bucket_name).upload(
-            path=target_name,
-            file=file_bytes,
-            file_options={"content-type": "application/pdf", "upsert": "true"}, ## upsert-true replaces file if re-ingested
-        )
+            self.client.storage.from_(self.bucket_name).upload(
+                path=target_name,
+                file=f,
+                file_options={"content-type": "application/pdf", "upsert": "true"},
+            )
         print(f"[Storage] Uploaded '{local_path.name}' -> '{self.bucket_name}/{target_name}'")
         return target_name
     
@@ -127,12 +146,12 @@ def main():
 
         try:
             storage.upload_document(local_file_path=pdf_path, remote_filename=filename)
-            signed_url = storage.get_signed_url(remote_filename=filename, expires_in_seconds=300)
-            print(f"       -> Uploaded! Signed URL {signed_url} verified.\n")
+            storage.get_signed_url(remote_filename=filename, expires_in_seconds=300)
+            print("       -> Uploaded and signed successfully.")
             success_count += 1
 
         except Exception as e:
-            print(f"       ! Error uploading {filename}: {e}\n")
+            print(f"       ! Error uploading {filename}: {type(e).__name__}")
 
     print(f"Batch upload complete! Successfully processed {success_count}/{len(pdf_files)} documents.")
     

@@ -1,28 +1,54 @@
 name: Deploy to AWS EC2
 
 on:
-  push:
-    branches: [ main, test]
+  workflow_call:
+    secrets:
+      EC2_HOST:
+        required: true
+      EC2_SSH_KEY:
+        required: true
+      EC2_KNOWN_HOSTS:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docintel-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
-      - name: SSH to EC2 & Update Docker Container
-        uses: appleboy/ssh-action@master
+      - uses: actions/checkout@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ubuntu
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            cd ~/Financial_Doc
-            git pull origin ${{ github.ref_name }}
-            docker stop docintel-api || true
-            docker rm docintel-api || true
-            docker build -t docintel-backend:latest ./backend
-            docker run -d \
-              --name docintel-api \
-              --restart unless-stopped \
-              --env-file ./backend/.env \
-              -p 8000:8000 \
-              docintel-backend:latest
+          persist-credentials: false
+      - name: Deploy the tested commit with host verification
+        shell: bash
+        env:
+          HOST: ${{ secrets.EC2_HOST }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main. Skipping stale deployment."
+            exit 0
+          fi
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -f "$tmp/key" "$tmp/hosts"; rmdir "$tmp"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$tmp/hosts"
+          ssh-keygen -F docintel-ec2 -f "$tmp/hosts" >/dev/null
+          git archive "$GITHUB_SHA" backend deploy | ssh -i "$tmp/key" \
+            -o HostKeyAlias=docintel-ec2 -o IdentitiesOnly=yes \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 "ubuntu@$HOST" \
+            "set -eu; dir=\$(mktemp -d); trap 'rm -rf -- \"\$dir\"' EXIT; cd \"\$dir\"; tar -xf -; bash deploy/deploy.sh $GITHUB_SHA"

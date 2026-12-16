@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { createClient } from "../../lib/supabase/browser.js";
+import { uploadPdf } from "../../lib/upload.mjs";
 
 export default function UploadModal({ isOpen, onClose, onDocumentUploaded, currentUser }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -100,24 +102,10 @@ export default function UploadModal({ isOpen, onClose, onDocumentUploaded, curre
     setUploading(true);
     setUploadError("");
     setProgress(10);
-    setUploadStatus("Uploading PDF to document intelligence pipeline...");
+    setUploadStatus("Authorizing private upload...");
 
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      formData.append("doc_type", docType);
-
-      const res = await fetch("/api/documents/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.detail || `Upload failed with HTTP ${res.status}`);
-      }
-
-      const data = await res.json();
+      const data = await uploadPdf(createClient().storage, selectedFile, docType, setUploadStatus);
 
       // Fast path: if already cached and ready
       if (data.status === "ready") {
@@ -141,6 +129,7 @@ export default function UploadModal({ isOpen, onClose, onDocumentUploaded, curre
           page_count: data.total_pages || 1,
           chunks_ingested: data.chunks_ingested || 0,
           isCustom: true,
+          user_id: currentUser.id,
         };
 
         setTimeout(() => {

@@ -37,6 +37,8 @@ If NO calculation is requested, return an empty JSON array: []
 If a calculation IS requested:
 Extract the EXACT reported numerical values, line item names, source statement, and printed page numbers from the excerpts.
 DO NOT calculate the math yourself. Only extract the operands as reported in the filing excerpts.
+Use the printed page of the exact excerpt and its original units. Keep accounting negatives.
+Match each period to its table column. If either operand is absent, omit that calculation.
 
 Supported calculation types and expected operands:
 - "operating_margin": operand 0 = Operating Income / Income from operations, operand 1 = Total Net Sales / Revenue / Total revenue (Microsoft)
@@ -155,7 +157,9 @@ class AnswerService:
         calc_keywords = [
             "margin", "growth", "variance", "free cash flow", "fcf",
             "working capital", "percentage change", "yoy", "year-over-year",
-            "rate of growth", "operating ratio", "dollar change", "increase in %"
+            "rate of growth", "operating ratio", "dollar change", "increase in %",
+            "percent change", "percent increase", "percent decrease", "percentage increase",
+            "percentage decrease", "year over year", "dollar increase", "dollar decrease"
         ]
         q_lower = question.lower()
         if not any(kw in q_lower for kw in calc_keywords):
@@ -181,11 +185,15 @@ class AnswerService:
             parsed = json.loads(json_str)
             if isinstance(parsed, list):
                 for item in parsed:
+                    if not isinstance(item, dict):
+                        continue
                     c_type = item.get("calculation_type")
                     operands = item.get("operands", [])
                     metric_label = item.get("metric_label", "Metric")
 
-                    if len(operands) < 2:
+                    if not isinstance(operands, list) or len(operands) != 2:
+                        continue
+                    if not all(self._operand_present(op, docs) for op in operands):
                         continue
 
                     op0 = operands[0]
@@ -213,15 +221,43 @@ class AnswerService:
                         res = self.calculator.compute_working_capital(op0, op1)
                         ledger_items.append(res)
         except Exception as e:
-            print(f"[AnswerService] Calculation extraction error: {e}")
+            print(f"[AnswerService] Calculation extraction error: {type(e).__name__}")
 
         # 2. Fallback heuristic extraction if extraction returned empty
-        if not ledger_items and "operating margin" in q_lower:
+        if not ledger_items and "operating margin" in q_lower and len(docs) == 1 and not re.search(
+            r"\b(?:fy\s*)?(?:20)?\d{2}\b", q_lower
+        ):
             heuristic_item = self._heuristic_operating_margin(docs)
             if heuristic_item:
                 ledger_items.append(heuristic_item)
 
         return ledger_items
+
+    def _operand_present(self, operand: Any, docs: List[Document]) -> bool:
+        """A model-supplied number cannot serve as its own evidence in the ledger."""
+        if not isinstance(operand, dict):
+            return False
+        page = str(operand.get("printed_page") or "").strip()
+        raw = str(operand.get("raw_value", operand.get("value", ""))).strip()
+        if page in ("", "N/A") or not re.fullmatch(r"[\s$()+,\d.\-]+", raw):
+            return False
+        try:
+            expected = self.calculator.parse_decimal(raw)
+        except ValueError:
+            return False
+        for doc in docs:
+            if str(doc.metadata.get("printed_page") or "").strip() != page:
+                continue
+            for number in re.findall(
+                r"(?<![\w.])(?:\(\s*|-)?\$?\s*\d+(?:,\d{3})*(?:\.\d+)?\)?(?!\w)",
+                doc.page_content,
+            ):
+                try:
+                    if self.calculator.parse_decimal(number) == expected:
+                        return True
+                except ValueError:
+                    continue
+        return False
 
     def _heuristic_operating_margin(self, docs: List[Document]) -> Optional[CalculationLedgerItem]:
         """Regex-based fallback extraction for Operating Margin from retrieved chunks."""

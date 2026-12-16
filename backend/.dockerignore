@@ -8,5 +8,12 @@ venv/
 .git
 .gitignore
 .env
+.env.*
+*.env
+.aws/
+*.pem
+*.key
+*.p12
+*.pfx
 tests/
 

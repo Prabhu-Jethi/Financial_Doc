@@ -1,0 +1,17 @@
+{
+	# EC2 receives traffic on a private address. Clients connecting to a
+	# literal IP generally omit SNI, so use the public IP for cert selection.
+	default_sni {$API_DOMAIN}
+}
+
+{$API_DOMAIN} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+		}
+	}
+	request_body {
+		max_size 32MiB
+	}
+	import /etc/caddy/upstream.caddy
+}

@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Account-wide DocIntel spending and cost anomaly alerts. No automatic shutdown.
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[^ @]+@[^ @]+\.[^ @]+'
+  SecondAlertEmail:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '^$|[^ @]+@[^ @]+\.[^ @]+'
+    Description: Optional additional billing recipient.
+  ServiceMonitorArn:
+    Type: String
+    Default: ''
+    Description: Existing Cost Anomaly Detection monitor ARN, if available.
+  CreateServiceMonitor:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set true only if no AWS service monitor already exists.
+Conditions:
+  SendSecondEmail: !And
+    - !Not [!Equals [!Ref SecondAlertEmail, '']]
+    - !Not [!Equals [!Ref SecondAlertEmail, !Ref AlertEmail]]
+  UseMonitor: !Not [!Equals [!Ref ServiceMonitorArn, '']]
+  NewMonitor: !And
+    - !Equals [!Ref ServiceMonitorArn, '']
+    - !Equals [!Ref CreateServiceMonitor, 'true']
+  SendAnomalies: !Or [!Condition UseMonitor, !Condition NewMonitor]
+Resources:
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub '${AWS::StackName}-monthly'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: {Amount: 10, Unit: USD}
+        CostTypes:
+          IncludeCredit: false
+          IncludeRefund: false
+          UseBlended: false
+          UseAmortized: false
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            ThresholdType: ABSOLUTE_VALUE
+            Threshold: 5
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlertEmail}
+            - !If [SendSecondEmail, {SubscriptionType: EMAIL, Address: !Ref SecondAlertEmail}, !Ref 'AWS::NoValue']
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            ThresholdType: ABSOLUTE_VALUE
+            Threshold: 10
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlertEmail}
+            - !If [SendSecondEmail, {SubscriptionType: EMAIL, Address: !Ref SecondAlertEmail}, !Ref 'AWS::NoValue']
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            ThresholdType: ABSOLUTE_VALUE
+            Threshold: 10
+          Subscribers:
+            - {SubscriptionType: EMAIL, Address: !Ref AlertEmail}
+            - !If [SendSecondEmail, {SubscriptionType: EMAIL, Address: !Ref SecondAlertEmail}, !Ref 'AWS::NoValue']
+  ServiceMonitor:
+    Type: AWS::CE::AnomalyMonitor
+    Condition: NewMonitor
+    Properties:
+      MonitorName: !Sub '${AWS::StackName}-services'
+      MonitorType: DIMENSIONAL
+      MonitorDimension: SERVICE
+  DailyAnomalies:
+    Type: AWS::CE::AnomalySubscription
+    Condition: SendAnomalies
+    Properties:
+      SubscriptionName: !Sub '${AWS::StackName}-anomalies'
+      Frequency: DAILY
+      MonitorArnList:
+        - !If [UseMonitor, !Ref ServiceMonitorArn, !Ref ServiceMonitor]
+      ThresholdExpression: >-
+        {"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","Values":["5"],"MatchOptions":["GREATER_THAN_OR_EQUAL"]}}
+      Subscribers:
+        - {Type: EMAIL, Address: !Ref AlertEmail}
+        - !If [SendSecondEmail, {Type: EMAIL, Address: !Ref SecondAlertEmail}, !Ref 'AWS::NoValue']
