@@ -2,6 +2,11 @@ import psycopg
 import uuid, os, tempfile, re, time
 import hashlib
 import json
+import logging
+from collections.abc import Iterable
+from contextlib import contextmanager
+from pathlib import Path
+from pydantic import BaseModel, ConfigDict, Field
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, status, Depends, UploadFile, File, Form, BackgroundTasks
 from ...core.config import settings
@@ -12,6 +17,7 @@ from ...core.rate_limit import rate_limit
 from ...schemas import DocumentMetadataResponse, DocumentStatusResponse
 from ...parsers.factory import ParserFactory
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["Documents"])
 storage_service = SupabaseStorageService()
 
@@ -20,6 +26,7 @@ UPLOAD_READ_CHUNK_BYTES = 1024 * 1024
 INGESTION_STATUS_TTL_SECONDS = 3600
 
 _limit_upload = rate_limit(5, 300, "upload")
+_limit_sign = rate_limit(5, 300, "sign_upload")
 _limit_pdf = rate_limit(60, 60, "pdf")
 
 # In-memory progress tracker for live async ingestion status
@@ -99,6 +106,15 @@ def process_document_background(
         texts = [c.content for c in parsed_doc.chunks]
         vectors = model_service.embed_texts(texts)
 
+        if len(vectors) != len(parsed_doc.chunks):
+            raise ValueError("Embedding service returned incomplete results.")
+
+        # Store only verified bytes, outside the database transaction. A failed
+        # write must never leave a ready record with missing PDF provenance.
+        storage_service.upload_document(
+            temp_file_path, remote_filename=storage_key or f"uploads/{user_id}/{doc_id}.pdf"
+        )
+
         # Stage 3: Commit pages, chunks, and embeddings to pgvector
         if doc_id in ingestion_status:
             ingestion_status[doc_id]["progress"] = 80
@@ -165,19 +181,7 @@ def process_document_background(
                 )
                 conn.commit()
 
-        # Stage 4: Upload original PDF to Supabase storage for provenance viewer
-        if doc_id in ingestion_status:
-            ingestion_status[doc_id]["progress"] = 95
-            ingestion_status[doc_id]["current_step"] = "Uploading original PDF to document storage for provenance viewer..."
-            ingestion_status[doc_id]["updated_at"] = time.time()
-
-        try:
-            remote_path = storage_key or f"uploads/{user_id}/{doc_id}.pdf"
-            storage_service.upload_document(temp_file_path, remote_filename=remote_path)
-        except Exception as e:
-            print(f"[Storage] Note: Background storage upload: {e}")
-
-        # Stage 5: Ingestion Complete
+        # Stage 4: Ingestion Complete
         if doc_id in ingestion_status:
             ingestion_status[doc_id]["status"] = "ready"
             ingestion_status[doc_id]["progress"] = 100
@@ -187,7 +191,7 @@ def process_document_background(
             ingestion_status[doc_id]["updated_at"] = time.time()
 
     except Exception as exc:
-        print(f"[Background Ingestion Error] {doc_id}: {exc}")
+        logger.error("Ingestion failed for %s (%s)", doc_id, type(exc).__name__)
         safe_error = str(exc) if isinstance(exc, ValueError) else "Document processing failed."
         if doc_id in ingestion_status:
             ingestion_status[doc_id]["status"] = "failed"
@@ -329,66 +333,150 @@ def get_document_pdf_url(document_id: str, user: Optional[AuthenticatedUser] = D
     _authorize_document_access(document_id, source_url, doc_user_id, user)
 
     is_public = _is_public_document(document_id, source_url, doc_user_id)
-    remote_key = file_name if is_public else (storage_path or file_name)
+    remote_key = file_name if is_public else storage_path
+    if not remote_key:
+        raise HTTPException(status_code=404, detail="Document PDF not found")
 
     try:
         signed_url = storage_service.get_signed_url(remote_filename=remote_key, expires_in_seconds=3600)
     except Exception:
-        # Backward compatibility fallback for legacy uploads stored under raw file_name
-        if not is_public and remote_key != file_name:
-            try:
-                signed_url = storage_service.get_signed_url(remote_filename=file_name, expires_in_seconds=3600)
-            except Exception:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document PDF not found")
-        else:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document PDF not found")
+        # Never fall back to another object's unscoped display name.
+        raise HTTPException(status_code=404, detail="Document PDF not found") from None
 
     return {"document_id": document_id, "file_name": file_name, "signed_url": signed_url}
 
 
-@router.post('/upload', status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(_limit_upload)])
-async def upload_document(
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...), 
-    doc_type: str = Form("general"), 
-    user: AuthenticatedUser = Depends(get_current_user)
-):
-    """
-    Accepts PDF uploads and dispatches asynchronous background ingestion.
-    Returns HTTP 202 Accepted immediately so large PDFs never cause gateway timeouts.
-    """
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
+class UploadMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_name: str = Field(min_length=1, max_length=255)
+    doc_type: str = "general"
+    size: int = Field(gt=0, le=MAX_PDF_UPLOAD_BYTES, strict=True)
 
-    # Validate doc_type early before reading upload stream
+
+class CompletedUpload(UploadMetadata):
+    upload_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+def _upload_name(name: str, doc_type: str) -> str:
     ParserFactory.get_parser(doc_type)
+    name = re.split(r"[\\/]", name)[-1]
+    if not name.lower().endswith(".pdf") or re.search(r"[\x00-\x1f]", name):
+        raise HTTPException(400, "Only PDF files are supported.")
+    return name
 
-    # Security: Stream upload in bounded chunks to prevent memory exhaustion DoS
-    buffer = bytearray()
-    while True:
-        chunk = await file.read(UPLOAD_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        if len(buffer) + len(chunk) > MAX_PDF_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="File too large. Maximum supported PDF size is 30 MB.")
-        buffer.extend(chunk)
 
-    file_bytes = bytes(buffer)
-    if not file_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
+def _incoming_path(user: AuthenticatedUser, upload_id: str) -> str:
+    # Only the verified subject determines the tenant. The client cannot supply a path.
+    return f"incoming/{user.user_id}/{upload_id}.pdf"
 
-    # Security: Validate PDF magic bytes header to prevent MIME-type spoofing
-    if not file_bytes.startswith(b"%PDF"):
-        raise HTTPException(status_code=400, detail="Invalid PDF format: file header magic bytes mismatch.")
 
-    file_hash = hashlib.sha256(file_bytes).hexdigest()
-    # Strip both POSIX and Windows directory components regardless of host OS
-    safe_display_name = re.split(r"[\\/]", file.filename)[-1] or "document.pdf"
+def _clean_abandoned_uploads():
+    """Remove a bounded batch of abandoned staging files on subsequent uploads."""
+    try:
+        with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT name FROM storage.objects
+                WHERE bucket_id = %s AND name LIKE 'incoming/%%'
+                  AND name ~ '^incoming/[a-f0-9-]{36}/[a-f0-9]{32}[.]pdf$'
+                  AND created_at < now() - interval '24 hours'
+                ORDER BY created_at LIMIT 20
+                """,
+                (storage_service.bucket_name,),
+            )
+            paths = [row[0] for row in cur.fetchall()]
+        if paths:
+            storage_service.remove_staged(paths)
+    except Exception:
+        logger.warning("Temporary upload cleanup unavailable.")
 
+
+@router.post("/upload/sign", dependencies=[Depends(_limit_sign)])
+def sign_upload(metadata: UploadMetadata, background_tasks: BackgroundTasks,
+                user: AuthenticatedUser = Depends(get_current_user)):
+    _upload_name(metadata.file_name, metadata.doc_type)
+    upload_id = uuid.uuid4().hex
+    path = _incoming_path(user, upload_id)
+    try:
+        token = storage_service.create_upload_token(path)
+    except Exception:
+        raise HTTPException(503, "Unable to authorize PDF upload.") from None
+    background_tasks.add_task(_clean_abandoned_uploads)
+    return {"upload_id": upload_id, "path": path, "bucket": storage_service.bucket_name, "token": token}
+
+
+@contextmanager
+def _validated_pdf(chunks: Iterable[bytes], expected_size: Optional[int] = None):
+    """Bound both upload paths in memory and give the worker only validated bytes."""
+    digest = hashlib.sha256()
+    size = 0
+    header = bytearray()
+    dest = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
+    try:
+        with dest:
+            for chunk in chunks:
+                size += len(chunk)
+                if size > MAX_PDF_UPLOAD_BYTES:
+                    raise HTTPException(413, "File too large. Maximum supported PDF size is 30 MB.")
+                header.extend(chunk[:5 - len(header)])
+                digest.update(chunk)
+                dest.write(chunk)
+        if header != b"%PDF-":
+            raise HTTPException(400, "Invalid PDF header.")
+        if expected_size is not None and size != expected_size:
+            raise HTTPException(400, "Uploaded file size does not match the selected PDF.")
+        yield dest.name, digest.hexdigest()
+    except BaseException:
+        Path(dest.name).unlink(missing_ok=True)
+        raise
+
+
+@router.post("/upload/complete", status_code=202, dependencies=[Depends(_limit_upload)])
+def complete_upload(
+    metadata: CompletedUpload, background_tasks: BackgroundTasks,
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    name = _upload_name(metadata.file_name, metadata.doc_type)
+    path = _incoming_path(user, metadata.upload_id)
+    try:
+        with storage_service.read_upload(path) as chunks:
+            with _validated_pdf(chunks, metadata.size) as (temp_path, digest):
+                return _register_upload(background_tasks, temp_path, digest, name, metadata.doc_type, user)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Could not complete PDF upload (%s)", type(exc).__name__)
+        raise HTTPException(503, "Unable to process the uploaded file. Please upload again.") from None
+    finally:
+        try:
+            storage_service.remove_staged([path])
+        except Exception:
+            logger.warning("Temporary PDF cleanup deferred.")
+
+
+@router.post("/upload", status_code=202, dependencies=[Depends(_limit_upload)])
+def upload_document(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    doc_type: str = Form("general"),
+    user: AuthenticatedUser = Depends(get_current_user),
+):
+    name = _upload_name(file.filename or "", doc_type)
+    chunks = iter(lambda: file.file.read(UPLOAD_READ_CHUNK_BYTES), b"")
+    with _validated_pdf(chunks) as (temp_path, digest):
+        return _register_upload(background_tasks, temp_path, digest, name, doc_type, user)
+
+
+def _register_upload(
+    background_tasks: BackgroundTasks, temp_file_path: str, file_hash: str,
+    safe_display_name: str, doc_type: str, user: AuthenticatedUser,
+):
     # Fast path: Check if identical file was already ingested by THIS user
     existing_doc_id = None
     with psycopg.connect(settings.database_url) as conn:
         with conn.cursor() as cur:
+            # Serialize simultaneous retries for the same user and content hash.
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{user.user_id}:{file_hash}",))
             cur.execute(
                 """
                 SELECT d.document_id, d.file_name, d.report_type, d.status,
@@ -402,6 +490,8 @@ async def upload_document(
             )
             existing = cur.fetchone()
             if existing:
+                if existing[3] in ("ready", "parsing"):
+                    os.unlink(temp_file_path)
                 if existing[3] == "ready":
                     return {
                         "document_id": existing[0],
@@ -427,18 +517,9 @@ async def upload_document(
                     }
                 existing_doc_id = existing[0]
 
-    doc_id = existing_doc_id or f"doc_{uuid.uuid4().hex[:12]}"
-    safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', safe_display_name)
-    temp_dir = tempfile.gettempdir()
-    temp_file_path = os.path.join(temp_dir, f"{doc_id}_{safe_name}")
-    storage_key = f"uploads/{user.user_id}/{doc_id}.pdf"
+            doc_id = existing_doc_id or f"doc_{uuid.uuid4().hex[:12]}"
+            storage_key = f"uploads/{user.user_id}/{doc_id}.pdf"
 
-    with open(temp_file_path, "wb") as f:
-        f.write(file_bytes)
-
-    # Register or reset document record in database with 'parsing' status
-    with psycopg.connect(settings.database_url) as conn:
-        with conn.cursor() as cur:
             if existing_doc_id:
                 cur.execute(
                     """
@@ -458,8 +539,7 @@ async def upload_document(
                         document_id, company, ticker, report_type, report_fiscal_year,
                         source_url, file_name, storage_path, file_hash_sha256, status, user_id
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (document_id) DO NOTHING;
-                    """, 
+                    """,
                     (
                         doc_id,
                         "General",
@@ -472,7 +552,7 @@ async def upload_document(
                         file_hash,
                         "parsing",
                         user.user_id
-                    )   
+                    )
                 )
             conn.commit()
 

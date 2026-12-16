@@ -13,6 +13,8 @@ DocIntel exposes a **FastAPI** backend service (port `8000`) and a **Next.js 14 
 | `GET` | `/health/ready` | Database readiness probe executing `SELECT 1` via `psycopg`. | Public | — |
 | `GET` | `/api/v1/auth/me` | Returns validated Supabase JWT claims (`user_id`, `email`, `role`). | **Required (Bearer JWT)** | — |
 | `GET` | `/api/v1/documents` | Guests receive public SEC 10-K filings only; authenticated users also receive their own uploads. | Optional Bearer JWT | — |
+| `POST` | `/api/v1/documents/upload/sign` | Validates JSON metadata and issues a create-only Storage token for a server-generated path. | **Required** | `5 / 300s` |
+| `POST` | `/api/v1/documents/upload/complete` | Revalidates staged bytes and starts ingestion (`202`). Shares the multipart quota. | **Required** | `5 / 300s` |
 | `POST` | `/api/v1/documents/upload` | Multipart upload (`file` PDF $\le$ 30 MB, `doc_type` = `general` \| `sec_10k` \| `10-k` \| `financial`). Returns `HTTP 202 Accepted`. | **Required (Bearer JWT)** | `5 / 300s` |
 | `GET` | `/api/v1/documents/{document_id}/status` | Polls live chunk parsing & embedding progress (owner-restricted for uploads). | Optional Bearer JWT | — |
 | `GET` | `/api/v1/documents/{document_id}/pdf_url` | Generates a 1-hour pre-signed Supabase Storage URL (owner-checked for uploads). | Optional Bearer JWT | `60 / 60s` |
@@ -28,13 +30,14 @@ DocIntel exposes a **FastAPI** backend service (port `8000`) and a **Next.js 14 
 
 ## 2. Next.js BFF Proxy Routes (`frontend/src/app/api/`)
 
-The Next.js frontend communicates exclusively with same-origin `/api/*` handlers, forwarding the caller's Supabase SSR `access_token` as `Authorization: Bearer <jwt>`:
+Next.js forwards the Supabase SSR access token to FastAPI. For uploads, send JSON `{"file_name":"report.pdf","size":123456,"doc_type":"general"}` to `?action=sign`. Use the returned `bucket`, `path` and `token` with Supabase `uploadToSignedUrl`. Send the same JSON plus `upload_id` to `?action=complete`. Only metadata crosses the Vercel function. The 30 MiB limit applies to the actual PDF bytes.
 
 | Next.js Route | Upstream FastAPI Route / Role |
 |---|---|
 | `GET /api/health` | Polls FastAPI `/health/live` + `/health/ready`; reports `active_engine: "fastapi_live"` or `"sec_10k_index"` fallback. |
 | `POST /api/query` | Proxies to `POST /api/v1/query` (`maxDuration = 60s`). Falls back to [`mockEngine.js`](frontend/src/lib/server/mockEngine.js) **only** for general curated SEC 10-K queries when FastAPI is unavailable; document-specific queries never return generic SEC answers. |
 | `GET /api/documents` | Proxies to `GET /api/v1/documents`, with direct user-scoped Supabase table fallback (`user_id` isolated) and static `CORPUS_DOCUMENTS` fallback. |
+| `POST /api/documents/upload?action=sign` and `?action=complete` | Signed-in JSON proxy to the corresponding `/upload/sign` or `/upload/complete` route. |
 | `POST /api/documents/upload` | Requires valid Supabase SSR user (`HTTP 401` if guest) before forwarding multipart `FormData` to `POST /api/v1/documents/upload`. |
 | `GET /api/documents/[document_id]/status` | Proxies to `GET /api/v1/documents/{document_id}/status`. |
 | `GET /api/documents/[document_id]/pdf` | Streams local public SEC 10-K PDFs from `data/originals/` (when mounted) or proxies signed Supabase Storage URLs from `/api/v1/documents/{document_id}/pdf_url`. |

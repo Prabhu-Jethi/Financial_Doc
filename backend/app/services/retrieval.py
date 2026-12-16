@@ -1,7 +1,7 @@
 import re
 import psycopg
 from typing import List, Optional, Any, Dict
-from pydantic import ConfigDict
+from pydantic import ConfigDict, PrivateAttr
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.documents import Document
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
@@ -29,6 +29,7 @@ class FinancialRetriever(BaseRetriever):
     min_similarity: float = 0.0
     embedding_service: ModelService = None
     db_url: str = settings.database_url
+    _comparison_vector: Optional[List[float]] = PrivateAttr(default=None)
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     
@@ -88,7 +89,7 @@ class FinancialRetriever(BaseRetriever):
     
     #### Dense Vector Query Branch
     def _query_dense(self, query: str, where_clauses: List[str], base_params: List[Any]) -> List[Document]:
-        query_vector = self.embedding_service.embed_query(query)
+        query_vector = self._comparison_vector or self.embedding_service.embed_query(query)
         vec_str = f"[{','.join(str(x) for x in query_vector)}]"
         sql = f"""
         SELECT
@@ -251,12 +252,16 @@ class FinancialRetriever(BaseRetriever):
         original_company = self.company
         original_top_k = self.top_k
         try:
+            # Every company receives the same question. Pay for one embedding per comparison.
+            if self.search_mode != "lexical":
+                self._comparison_vector = self.embedding_service.embed_query(query)
             self.top_k = per_company_k
             for comp in companies:
                 self.company = comp
                 comp_chunks = self._get_relevant_documents(query)
                 merged_chunks.extend(comp_chunks)
         finally:
+            self._comparison_vector = None
             self.company = original_company
             self.top_k = original_top_k
 
