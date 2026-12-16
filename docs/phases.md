@@ -1,6 +1,6 @@
 # 🟧 phases.md — Step-by-Step Architecture & Release Phases
 
-> **Deployment update, 16 December 2026.** Phase 6.11 records the original setup. AWS billing alerts and termination protection are active. The [current deployment guide](../deploy/README.md) covers the pending transition to a stable HTTPS address, restricted ingress, direct uploads and deployment from main after successful CI.
+> **Deployment update, 16 December 2026.** Phase 6.11 records the original setup. The [current deployment guide](../deploy/README.md) covers the live Elastic IP, Caddy HTTPS endpoint, direct upload flow and deployment from main after successful CI. FastAPI listens on loopback and public ingress to port 8000 has been removed. AWS billing alerts and termination protection are active.
 
 **Financial Report Analysis Assistant & Document Intelligence Platform** · v1.10 · 25 November 2026
 

@@ -6,10 +6,20 @@ sha=${1:?Missing commit SHA}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
 proxy="$HOME/.docintel-proxy"
 env_file="$HOME/Financial_Doc/backend/.env"
-[[ -r "$env_file" && -f "$proxy/upstream.caddy" && -f "$proxy/Caddyfile" ]]
+if [[ ! -r "$env_file" ]]; then
+  echo "Cannot read ~/Financial_Doc/backend/.env as the deployment user." >&2
+  exit 1
+fi
+if [[ ! -f "$proxy/upstream.caddy" || ! -f "$proxy/Caddyfile" ]]; then
+  echo "Missing Caddy configuration in ~/.docintel-proxy. Complete deploy/enable-https.sh on EC2 before deploying (see deploy/README.md)." >&2
+  exit 1
+fi
 exec 9>"$proxy/deploy.lock"
 flock -n 9 || { echo "Deployment already running" >&2; exit 1; }
-domain=$(docker exec docintel-proxy printenv API_DOMAIN)
+if ! domain=$(docker exec docintel-proxy printenv API_DOMAIN) || [[ -z "$domain" ]]; then
+  echo "Cannot read API_DOMAIN from docintel-proxy. Check the running Caddy container before retrying." >&2
+  exit 1
+fi
 source deploy/proxy-config.sh
 config=$(proxy_config "$domain")
 case "$(cat "$proxy/upstream.caddy")" in

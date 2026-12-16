@@ -2,7 +2,7 @@
 
 The live demo uses Vercel, Docker on EC2, and Supabase PostgreSQL, Auth and private Storage. Keep EC2 running while sharing the demo. Deploy the HTTPS endpoint **before** publishing the new frontend. Its proxy refuses to forward tokens over an insecure public connection.
 
-As of 16 December 2026 the billing stack and EC2 termination protection are active. The application release, HTTPS endpoint and restricted ingress are still pending. The [screenshots](../README.md#demo-preview) and [walkthrough](../docs/media/docintel-walkthrough.mp4) are available if the demo is unavailable.
+On 16 December 2026, [the production job](https://github.com/Prabhu-Jethi/Financial_Doc/actions/runs/49755007044/job/153423862668) deployed `12d7395` behind Caddy on an Elastic IP. Vercel uses the same revision and the HTTPS backend origin. The billing stack and EC2 termination protection are active. The [screenshots](../README.md#demo-preview) and [walkthrough](../docs/media/docintel-walkthrough.mp4) are available if the demo is unavailable.
 
 ## Billing
 
@@ -28,14 +28,16 @@ For a new account that already has a service monitor, supply its ARN as `Service
 
 Keep termination protection enabled. Before retiring an instance, restore a backup in an isolated environment, verify the backend starts, check database readiness and retrieve a known test PDF from private Supabase Storage. Record the tested image revision, configuration recovery method and results. An EC2 backup alone cannot restore the Supabase database or stored files. Never add the live environment, credentials, private keys or backups to Git.
 
-The current EC2 service writes local Docker logs. No CloudWatch log group was present in the deployment region during the audit. The next container and Caddy each rotate up to three 10 MiB files. If CloudWatch forwarding is added later, configure retention for the exact application group. Check the group name and the impact on older events before applying this seven-day example.
+The current EC2 service writes local Docker logs. No CloudWatch log group was present in the deployment region during the audit. FastAPI and Caddy each rotate up to three 10 MiB files. If CloudWatch forwarding is added later, configure retention for the exact application group. Check the group name and the impact on older events before applying this seven-day example.
 
 ```sh
 aws logs put-retention-policy --profile docintel --region ap-southeast-2 \
   --log-group-name "${DOCINTEL_LOG_GROUP:?}" --retention-in-days 7
 ```
 
-## Migrate the running demo
+## One-time migration from the original port 8000 deployment
+
+The live host has already completed this migration. For routine releases, use the [release checks](#release-checks-and-recovery) below. Keep the Caddy certificate volumes between releases.
 
 1. Back up the existing host configuration and verify that `~/Financial_Doc/backend/.env` belongs to the deployment user with mode `0600`. Confirm that the host can run both containers during a release. Verify Systems Manager access first so you can recover even if the SSH address changes.
 2. Choose a stable API hostname or an Elastic IPv4 address. [AWS releases the original public IPv4 address](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-instance-addressing.html) when replacing it on the primary interface. Do not treat that address as a rollback target. Prepare Vercel and GitHub access and plan a maintenance window first. Check [public IPv4 pricing](https://aws.amazon.com/vpc/pricing/) before allocation. If uninterrupted access is essential, keep the current route until a second endpoint is independently verified.
@@ -61,6 +63,8 @@ curl -fsS "https://$API_DOMAIN/health/ready"
 8. Confirm `original-documents` is private and permits 30 MiB PDFs. Only server-authorized signed writes should reach `incoming/`. Keep the Supabase service key on FastAPI. For a staged rollout, deploy the backend before promoting the new frontend. Vercel Git deployments have their own schedule, so hold frontend promotion until the API is ready.
 
 ## Release checks and recovery
+
+If deployment fails before the image build, check the deployment user's access to `~/Financial_Doc/backend/.env`, the files `~/.docintel-proxy/Caddyfile` and `~/.docintel-proxy/upstream.caddy`, and the running `docintel-proxy` container. If a provisioned host loses its proxy configuration, restore it with the correct active upstream. The first-time bootstrap assumes the original port 8000 container.
 
 The production job runs on pushes to main after backend, frontend and Docker checks. It sends the tested Git archive without updating or overwriting the server checkout. The host builds a commit-tagged image, checks the candidate's database readiness on loopback, reloads Caddy and verifies HTTPS. Failed checks keep or restore the old route. After a successful check the old server gets up to five minutes to drain. Long-running uploads still use in-process background work. Avoid switching during large ingestions.
 
