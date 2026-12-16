@@ -1,5 +1,7 @@
 # 🟧 phases.md — Step-by-Step Architecture & Release Phases
 
+> **Deployment update, 16 December 2026.** Phase 6.11 records the original setup. AWS billing alerts and termination protection are active. The [current deployment guide](../deploy/README.md) covers the pending transition to a stable HTTPS address, restricted ingress, direct uploads and deployment from main after successful CI.
+
 **Financial Report Analysis Assistant & Document Intelligence Platform** · v1.10 · 25 November 2026
 
 > 🟢 **Phase 1 through Phase 6.11 Verified Complete**: The platform has progressed through ground truth curation, hybrid retrieval, 3-layer microservice auth with Guest Explorer Mode, general PDF parsing, Zero-PyTorch OpenAI `text-embedding-3-small` migration (~60MB container), 8-defect v1.9 audit remediation, theme persistence, physical-to-printed PDF page alignment (`DEC-070`), and automated **AWS EC2 Docker CD** (`.github/workflows/cd.yml`) paired with Vercel SSR. Verified at **20/20 (100.0%) pass on DEV-20** with **100% zero-hallucination rate** and **60 deterministic unit tests**.

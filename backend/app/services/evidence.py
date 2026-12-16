@@ -252,7 +252,11 @@ class EvidenceService:
         clean_text = answer_text.replace("{,}", ",").replace("{.}", ".")
 
         # 1. Extract all candidate numbers from answer_text
-        raw_number_tokens = re.findall(r"\$?\b\d{1,3}(?:,\d{3})*(?:\.\d+)?%?\b", clean_text)
+        # Include ungrouped amounts and values followed by unit suffixes (123456M).
+        raw_number_tokens = re.findall(
+            r"(?<![\w.])\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?(?=(?:[MBK]\b)|[^\w]|$)",
+            clean_text, re.IGNORECASE,
+        )
 
         # 2. Filter out non-metric entities (e.g., years, page numbers, form numbers)
         financial_numbers: List[str] = []

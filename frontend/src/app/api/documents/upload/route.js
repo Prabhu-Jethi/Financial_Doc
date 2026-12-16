@@ -29,6 +29,21 @@ export async function POST(req) {
       );
     }
 
+    // The browser sends file bytes directly to Storage. Retain multipart for older clients.
+    const action = new URL(req.url).searchParams.get("action");
+    if (action !== null) {
+      if (!["sign", "complete"].includes(action) ||
+          !req.headers.get("content-type")?.startsWith("application/json")) {
+        return NextResponse.json({ detail: "Invalid upload request." }, { status: 400 });
+      }
+      const metadata = await req.json().catch(() => null);
+      if (!metadata) return NextResponse.json({ detail: "Invalid upload metadata." }, { status: 400 });
+      const result = await uploadDocumentToFastAPI(metadata, action);
+      return NextResponse.json(result, {
+        status: action === "sign" ? 200 : 202,
+        headers: { "Cache-Control": "no-store, private" },
+      });
+    }
     const formData = await req.formData();
     const file = formData.get("file");
 

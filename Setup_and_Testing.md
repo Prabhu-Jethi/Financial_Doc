@@ -24,7 +24,7 @@ Copy [`.env.example`](.env.example) to `.env` at the repository root:
 | `EXPLABS_API_KEY` | **Yes** | Required by `ModelService.get_chat_llm()` (`gpt-6-luna` via `https://api.experientiallabs.ai/v1`) and embeddings |
 | `NEXT_PUBLIC_SUPABASE_URL` | **Yes** | Public Supabase URL bundled for Next.js SSR and browser clients |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **Yes** | Public Supabase anon key bundled for Next.js SSR and browser clients |
-| `FASTAPI_BASE_URL` | **Yes** | `http://localhost:8000` locally (`http://backend:8000` inside `docker-compose.yml`) |
+| `FASTAPI_BASE_URL` | **Yes** | HTTPS origin on Vercel, `http://localhost:8000` locally (`http://backend:8000` inside `docker-compose.yml`) |
 | `OPENAI_API_KEY` | Optional | Fallback key for `OpenAIEmbeddings` only (`EXPLABS_API_KEY` is still required for chat) |
 | `SUPABASE_JWT_SECRET` | Optional | Symmetric HS256 JWT secret; if omitted, FastAPI verifies tokens via Supabase JWKS |
 | `SUPABASE_PUBLISHABLE_KEY` | Optional | Supabase publishable API key listed in `.env.example` |
@@ -99,7 +99,7 @@ npm run dev
 
 ## 5. Testing & CI/CD Verification
 
-DocIntel has **76 deterministic unit tests** across 6 modules in [`backend/tests/unit/`](backend/tests/unit/):
+DocIntel has **101 deterministic unit tests** across 8 modules in [`backend/tests/unit/`](backend/tests/unit/):
 
 | Module | Cases | Coverage |
 |---|---:|---|
@@ -109,6 +109,8 @@ DocIntel has **76 deterministic unit tests** across 6 modules in [`backend/tests
 | [`test_extraction.py`](backend/tests/unit/test_extraction.py) | 7 | Fact extraction across AAPL/MSFT/AMZN/META statements & year filtering |
 | [`test_retrieval.py`](backend/tests/unit/test_retrieval.py) | 18 | RRF math, dense/lexical/hybrid modes, SQL scoping, `retrieve_comparative`, `Sec10kParser` |
 | [`test_security.py`](backend/tests/unit/test_security.py) | 11 | Tenant SQL scoping, private PDF authorization, rate limiting, sanitized JWT errors |
+| [`test_direct_upload.py`](backend/tests/unit/test_direct_upload.py) | 15 | Signed uploads, validation, storage failures and deduplication |
+| [`test_analysis_safeguards.py`](backend/tests/unit/test_analysis_safeguards.py) | 10 | Comparison cost, number recognition and source pages |
 
 ### Running Tests Locally or Offline (CI Parity)
 
@@ -133,12 +135,13 @@ pytest backend/tests/unit/ -v --tb=short
 
 ```bash
 # Next.js 14 production build validation
-cd frontend && npm ci && npm run build
+(cd frontend && npm ci && node --test tests/*.test.mjs && npm run build)
+bash deploy/test-deploy.sh
 
 # Docker Compose syntax check (from repo root)
-cp .env.example .env && docker compose config
+docker compose config --quiet
 ```
 
 ### Continuous Deployment (AWS EC2)
 
-Pushes to `main` or `test` trigger [`.github/workflows/cd.yml`](.github/workflows/cd.yml), which SSHs into the EC2 host (`~/Financial_Doc`), pulls the branch, rebuilds `docintel-backend:latest` from `./backend`, and restarts container `docintel-api` with `--env-file ./backend/.env` on port `8000`.
+Follow the [deployment guide](deploy/README.md) before enabling production. The main branch deploys only after CI passes. Caddy routes HTTPS to a loopback-only container and restores the previous route on a failed readiness check. The test branch runs checks without deploying to EC2.

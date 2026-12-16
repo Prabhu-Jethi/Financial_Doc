@@ -33,6 +33,7 @@ class ModelService:
                 model=self.model_name,
                 openai_api_key=api_key,
                 openai_api_base=base_url,
+                max_retries=0,
                 check_embedding_ctx_length=False
             )
 
@@ -71,6 +72,7 @@ class ModelService:
             model=self.chat_model,
             base_url="https://api.experientiallabs.ai/v1",
             api_key=api_key,
+            max_retries=0,
             temperature=temperature
         )
 

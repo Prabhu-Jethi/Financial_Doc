@@ -1,5 +1,9 @@
 # 🟩 memory.md — Current State & Project Memory
 
+> **16 December 2026 · Live demo preserved.** Verified FastAPI, database readiness and 11 guest filings. AWS monthly spending, forecast and anomaly alerts are active alongside the original budget. EC2 termination protection is on, the backend environment is owner-only and the SSH host key is pinned in GitHub Actions for the upcoming release. Supabase Storage holds the private PDFs. [Screenshots](../README.md#demo-preview) and the walkthrough document the demo.
+>
+> The [rollout guide](../deploy/README.md) supersedes the original main/test instructions below. The stable address, HTTPS cutover, restricted ingress, container log rotation, direct uploads and new CI workflow are pending release. No project CloudWatch log group was present. A backup restore has not been verified. Local checks covered 101 backend cases, four frontend cases, five simulated releases, Compose and both Caddy configurations. The earlier benchmark scores predate the application changes.
+
 **Financial Report Analysis Assistant & Document Intelligence Platform** · v1.10 · 25 November 2026
 
 > 🟢 **Project Milestone (v1.10)**: Completed **Guest Explorer Mode (`DEC-067`)**, **Multi-Tenant Upload Isolation (`DEC-068`)**, **Zero-Flash Theme Persistence (`DEC-069`)**, **Physical-to-Printed PDF Page Offset Alignment (`DEC-070`)**, and **AWS EC2 Containerized CD Pipeline (`DEC-071`)** via `.github/workflows/cd.yml`. Backend FastAPI container runs always-on in Docker on AWS EC2 (~60MB RAM, zero PyTorch, zero cold-starts) powered by OpenAI `text-embedding-3-small` (1536-dim) + Supabase PostgreSQL `pgvector` HNSW, while Vercel serves the Next.js 14 SSR BFF (`https://docintel-sage.vercel.app`). Verified with **20/20 (100.0%) pass on DEV-20**, **100.0% zero-hallucination rate**, and **60 deterministic unit tests**.

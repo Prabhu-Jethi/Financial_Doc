@@ -7,7 +7,7 @@
 [![Use Cases & Video](https://img.shields.io/badge/Walkthrough-Video%20%26%20Use%20Cases-7C3AED?style=flat-square&logo=youtube&logoColor=white)](Use_case.md)
 [![CI Pipeline](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Financial_Doc/ci.yml?branch=main&style=flat-square&logo=github&label=CI%20Tests)](https://github.com/Prabhu-Jethi/Financial_Doc/actions/workflows/ci.yml)
 [![CD to AWS EC2](https://img.shields.io/github/actions/workflow/status/Prabhu-Jethi/Financial_Doc/cd.yml?branch=main&style=flat-square&logo=amazonaws&label=CD%20AWS%20EC2)](https://github.com/Prabhu-Jethi/Financial_Doc/actions/workflows/cd.yml)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-76%20Deterministic-2563EB?style=flat-square&logo=pytest&logoColor=white)](Setup_and_Testing.md)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-101%20Deterministic-2563EB?style=flat-square&logo=pytest&logoColor=white)](Setup_and_Testing.md)
 [![DEV-20 Accuracy](https://img.shields.io/badge/DEV--20%20Accuracy-100%25%20Verified-success?style=flat-square&logo=checkmarx&logoColor=white)](Benchmarks.md)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square)](https://www.apache.org/licenses/LICENSE-2.0)
 
@@ -27,7 +27,13 @@ Standard RAG chatbots fail on enterprise financial reports due to **hallucinated
 
 **DocIntel eliminates these failure modes** via hybrid retrieval (`pgvector` HNSW + PostgreSQL lexical RRF), Python `Decimal` calculation ledgers, numerical grounding audits, and a Split-View PDF canvas synced to physical and printed report pages.
 
-> 🎬 **See it in action:** Watch the **1:23 product walkthrough video** and explore step-by-step workflows in [**`Use_case.md`**](Use_case.md).
+### Demo preview
+
+Try the [live guest workspace](https://docintel-sage.vercel.app), watch the [1:23 walkthrough](docs/media/docintel-walkthrough.mp4), or follow the [worked examples](Use_case.md). Select a screenshot to open it at full size.
+
+| Guest workspace with 11 SEC filings | FY2024 benchmark matrix |
+| --- | --- |
+| [![Guest workspace with public filings and example questions](docs/media/guest-workspace.png)](docs/media/guest-workspace.png) | [![Four companies compared by revenue, growth and margins](docs/media/benchmark-matrix.png)](docs/media/benchmark-matrix.png) |
 
 ---
 
@@ -77,20 +83,23 @@ flowchart LR
 ## 📑 Curated SEC 10-K Corpus & Custom Uploads
 
 * **Curated SEC 10-K Corpus**: 11 annual filings cataloged in [`data/source_manifest.jsonl`](data/source_manifest.jsonl) covering **Apple (`AAPL`, FY22–24)**, **Microsoft (`MSFT`, FY22–24)**, **Amazon (`AMZN`, FY23–25)**, and **Meta (`META`, FY23–24)** (`6,174` chunks and `544` tables in the hosted Supabase index per [`docs/memory.md`](docs/memory.md); raw PDFs in `data/originals/` are `.gitignore`d).
-* **Custom PDF Uploads**: Signed-in users can upload PDFs up to **30 MB** via async `BackgroundTasks` (`HTTP 202`), protected by `%PDF` magic-byte checks, per-user SHA-256 deduplication, and strict `document_id` scoping.
+* **Custom PDF uploads in this release** use a signed token to send PDFs up to **30 MiB** directly to private Supabase Storage. FastAPI verifies the bytes and ownership, deduplicates by SHA-256 per user and starts asynchronous ingestion (`HTTP 202`). The hosted demo still uses the earlier upload flow until this release is promoted.
 
 ---
 
 ## ☁️ Production Cloud Architecture
 
+The live demo runs Next.js on Vercel and FastAPI in Docker on EC2. Supabase provides PostgreSQL, pgvector, authentication and private PDF storage. AWS budget and anomaly alerts are active. The diagram shows the **planned release** with Caddy, direct uploads and deployment after CI. See the [deployment guide](deploy/README.md) for the rollout and rollback checks.
+
 ```mermaid
 flowchart LR
     USER["🌐 Browser Client"] -->|"HTTPS"| VERCEL["▲ Vercel (Next.js 14 SSR & BFF Proxy)"]
-    VERCEL -->|"POST /api/v1/* + Bearer JWT"| EC2["☁️ AWS EC2 (Dockerized FastAPI :8000)"]
+    VERCEL -->|"HTTPS + Bearer JWT"| EC2["☁️ AWS EC2 (Caddy + Dockerized FastAPI)"]
+    USER -->|"Signed PDF upload"| SUPA_ST
     EC2 -->|"1536-dim Embeddings & Chat"| LLM["🤖 Experiential Labs / OpenAI API"]
     EC2 -->|"psycopg + pgvector HNSW"| SUPA_DB["🐘 Supabase PostgreSQL"]
     EC2 -->|"Pre-signed PDF URLs"| SUPA_ST["📦 Supabase Storage"]
-    GH["🐙 GitHub Actions (ci.yml + cd.yml)"] -.->|"Automated SSH Docker Deploy"| EC2
+    GH["🐙 GitHub Actions (ci.yml + cd.yml)"] -.->|"CI-gated deploy from main"| EC2
 
     classDef blue fill:#DBEAFE,stroke:#2563EB,color:#172554
     classDef orange fill:#FFEDD5,stroke:#EA580C,color:#7C2D12
@@ -139,7 +148,7 @@ docker compose up --build -d
 * **Backend (`Python 3.12`):** `cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload --port 8000`
 * **Frontend (`Node 20+`):** `cd frontend && npm install && npm run dev`
 
-👉 **Full env-var matrix, Supabase SQL migrations, corpus ingestion & 76-test CI commands:** [`Setup_and_Testing.md`](Setup_and_Testing.md)
+👉 **Full env-var matrix, Supabase SQL migrations, corpus ingestion & 101-test CI commands:** [`Setup_and_Testing.md`](Setup_and_Testing.md)
 
 ---
 
@@ -147,10 +156,11 @@ docker compose up --build -d
 
 ```plaintext
 Financial_Doc/
-├── .github/workflows/      # ci.yml (76 unit tests, Next.js & Docker checks) + cd.yml (AWS EC2 deploy)
-├── backend/                # FastAPI API, parsers (Sec10kParser, GeneralPDFParser), services & 76 unit tests
+├── .github/workflows/      # ci.yml (101 unit tests, Next.js & Docker checks) + cd.yml (AWS EC2 deploy)
+├── backend/                # FastAPI API, parsers (Sec10kParser, GeneralPDFParser), services & 101 unit tests
 ├── frontend/               # Next.js 14 App Router UI, BFF /api/* proxies, modals & Excel export
 ├── supabase/migrations/    # PostgreSQL pgvector schema, HNSW index, user_query_history & RLS hardening
+├── deploy/                 # Caddy, rollout and rollback, AWS budgets, ingress and cost reporting
 ├── data/                   # source_manifest.jsonl (11 SEC 10-Ks); originals/ is .gitignored
 ├── evaluation/             # DEV-20 & RELEASE-40 questions, references & JSON evaluation reports
 ├── docs/                   # Architecture, TRD, phases, memory, rules & media/ walkthrough video
@@ -169,7 +179,7 @@ Financial_Doc/
 * [🎬 **Use Cases & Video Walkthrough (`Use_case.md`)**](Use_case.md) — 1:23 live walkthrough video and step-by-step product workflows.
 * [🏆 **QA Benchmarks (`Benchmarks.md`)**](Benchmarks.md) — DEV-20 & RELEASE-40 scorecards, category breakdowns, and evaluation commands.
 * [📡 **API Reference (`API_Reference.md`)**](API_Reference.md) — FastAPI endpoints, rate limits, Next.js BFF routes, and schema-validated JSON samples.
-* [🛠 **Setup, Migrations & Testing (`Setup_and_Testing.md`)**](Setup_and_Testing.md) — Env vars, SQL migrations, SEC ingestion, and running the 76-case test suite.
+* [🛠 **Setup, Migrations & Testing (`Setup_and_Testing.md`)**](Setup_and_Testing.md) — Env vars, SQL migrations, SEC ingestion, and running the 101-case test suite.
 * [🏛 **Architecture Specification (`docs/Architecture.md`)**](docs/Architecture.md) — 3-layer security, pluggable parsers, page alignment, and cloud topology.
 * [📊 **Product Requirements (`docs/Trd.md`)**](docs/Trd.md) • [🟧 **Delivery Phases (`docs/phases.md`)**](docs/phases.md) • [🟩 **Project Memory (`docs/memory.md`)**](docs/memory.md) • [📜 **Rules (`docs/rules.md`)**](docs/rules.md) • [🖥 **Frontend Guide (`frontend/README.md`)**](frontend/README.md)
 
